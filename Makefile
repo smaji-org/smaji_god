@@ -13,5 +13,8 @@ doc:
 clean:
 	dune clean
 
+distclean: clean
+	rm -rf _build
+
 runtest:
 	dune runtest

@@ -125,7 +125,7 @@ module Adjust = struct
     let svg= t.svg in
     let animations= t.animations in
     let viewBox= svg.viewBox
-    and paths= svg.Svg.paths in
+    and paths= svg.paths in
     let viewBox= { viewBox with
       width= viewBox.width *. x;
       height= viewBox.height *. y;
@@ -138,7 +138,7 @@ module Adjust = struct
   let translate ~dx ~dy t=
     let svg= t.svg in
     let animations= t.animations in
-    let paths= List.map (Path.Adjust.translate ~dx ~dy) svg.Svg.paths in
+    let paths= List.map (Path.Adjust.translate ~dx ~dy) svg.paths in
     let animations= List.map (Rect.Adjust.position ~dx ~dy) animations in
     let svg= Svg.{ svg with paths } in
     { svg; animations }
