@@ -753,6 +753,12 @@ let frame_size (frame:frame): size=
   and height= frame.height in
   { width; height }
 
+let scale_ratio ~ctx num den=
+  if den = 0. then
+    invalid_arg (sprintf "%s: zero denominator in scale ratio (%g / %g)" ctx num den)
+  else
+    num /. den
+
 let string_of_stroke (stroke:stroke)=
   let stroke_type= string_of_stroke_type stroke.stroke_type
   and frame= string_of_frame stroke.frame in
@@ -776,27 +782,42 @@ and string_of_element ?(indent=0) elem=
     and frame= string_of_frame god.frame in
     sprintf "%s{ frame: %s; god:\n%s\n%s}" indent_str frame god indent_str
 
-let rec load_file ~dir ?(filename="default.god") code_point=
-  let ( / ) = Filename.concat in
-  let god_raw= Raw.load_file (dir / path_of_code_point code_point / filename) in
-  let elements= god_raw.elements |> List.map (function
-    | Raw.Ref ref-> SubGod { god= (load_file ~dir ~filename ref.code_point); frame= ref.frame }
-    | Raw.Stroke s-> Stroke s
-    )
-  in
-  {
-    version_major= god_raw.version_major;
-    version_minor= god_raw.version_minor;
-    code_point= god_raw.code_point;
-    transform= god_raw.transform;
-    elements;
-    comment= god_raw.comment;
-  }
+let rec load_file_aux ~dir ?(filename="default.god") ?(visited=[]) code_point=
+  if List.mem code_point visited then
+    failwith
+      (sprintf "cyclic god reference: %s"
+        (List.rev visited @ [code_point]
+          |> List.map string_of_code_point
+          |> String.concat " -> "))
+  else
+    let ( / ) = Filename.concat in
+    let god_raw= Raw.load_file (dir / path_of_code_point code_point / filename) in
+    let elements= god_raw.elements |> List.map (function
+      | Raw.Ref ref->
+        SubGod { god= (load_file_aux ~dir ~filename ~visited:(code_point::visited) ref.code_point); frame= ref.frame }
+      | Raw.Stroke s-> Stroke s
+      )
+    in
+    {
+      version_major= god_raw.version_major;
+      version_minor= god_raw.version_minor;
+      code_point= god_raw.code_point;
+      transform= god_raw.transform;
+      elements;
+      comment= god_raw.comment;
+    }
+
+let load_file ~dir ?(filename="default.god") code_point=
+  load_file_aux ~dir ~filename ~visited:[] code_point
 
 let of_string ~dir ?(filename="default.god") string=
   let god_raw= Raw.of_string string in
   let elements= god_raw.elements |> List.map (function
-    | Raw.Ref ref-> SubGod { god= (load_file ~dir ~filename ref.code_point); frame= ref.frame }
+    | Raw.Ref ref->
+      SubGod {
+        god= load_file_aux ~dir ~filename ~visited:[god_raw.code_point] ref.code_point;
+        frame= ref.frame;
+      }
     | Raw.Stroke s-> Stroke s
     )
   in
@@ -830,9 +851,10 @@ let rec god_flatten ?(pos_ratio_transform=pos_ratio_transform_default) god=
       | SubGod subgod->
         let frame= god_frame subgod.god in
         let size= frame_size frame in
+        let ratio_ctx= sprintf "god_flatten: subgod %s" (string_of_code_point subgod.god.code_point) in
         let subgod_ratio= {
-          ratio_x= subgod.frame.width /. size.width;
-          ratio_y= subgod.frame.height /. size.height;
+          ratio_x= scale_ratio ~ctx:(ratio_ctx ^ " ratio_x") subgod.frame.width size.width;
+          ratio_y= scale_ratio ~ctx:(ratio_ctx ^ " ratio_y") subgod.frame.height size.height;
         } in
         let ratio_chain= {
           ratio_x= subgod_ratio.ratio_x *. ratio.ratio_x;
@@ -995,12 +1017,11 @@ let convert_to_glif_glyphs glyphs=
 
 let svg_of_stroke ~stroke_glyph (stroke:stroke)=
   let svg: Svg.t= StrokeMap.find stroke.stroke_type stroke_glyph in
+  let stroke_ctx= sprintf "svg_of_stroke: stroke %s" (string_of_stroke_type stroke.stroke_type) in
   let x=
-    stroke.frame.width /.
-    svg.viewBox.width
+    scale_ratio ~ctx:(stroke_ctx ^ " width") stroke.frame.width svg.viewBox.width
   and y=
-    stroke.frame.height /.
-    svg.viewBox.height
+    scale_ratio ~ctx:(stroke_ctx ^ " height") stroke.frame.height svg.viewBox.height
   and dx= stroke.frame.x
   and dy= stroke.frame.y in
   (* TODO, we need to send stroke.transform field to Smaji_glyph_path.Svg.Adjust module to perform transforming. *)
@@ -1016,12 +1037,11 @@ let animate_of_stroke ~stroke_animate (stroke:stroke)=
   let animate:Animate.t=
     StrokeMap.find stroke.stroke_type stroke_animate in
   let svg= animate.svg in
+  let stroke_ctx= sprintf "animate_of_stroke: stroke %s" (string_of_stroke_type stroke.stroke_type) in
   let x=
-    stroke.frame.width /.
-    svg.viewBox.width
+    scale_ratio ~ctx:(stroke_ctx ^ " width") stroke.frame.width svg.viewBox.width
   and y=
-    stroke.frame.height /.
-    svg.viewBox.height
+    scale_ratio ~ctx:(stroke_ctx ^ " height") stroke.frame.height svg.viewBox.height
   and dx= stroke.frame.x
   and dy= stroke.frame.y in
   animate
@@ -1053,10 +1073,11 @@ let outline_svg_of_god ~stroke_glyph god=
         match element with
         | Stroke stroke->
           let godSvg:Svg.t= StrokeMap.find stroke.stroke_type stroke_glyph in
+          let stroke_ctx= sprintf "outline_svg_of_god: stroke %s" (string_of_stroke_type stroke.stroke_type) in
           let dx= stroke.frame.x -. godSvg.viewBox.min_x
           and dy= stroke.frame.y -. godSvg.viewBox.min_y
-          and rx= stroke.frame.width /. godSvg.viewBox.width
-          and ry= stroke.frame.height /. godSvg.viewBox.height in
+          and rx= scale_ratio ~ctx:(stroke_ctx ^ " rx") stroke.frame.width godSvg.viewBox.width
+          and ry= scale_ratio ~ctx:(stroke_ctx ^ " ry") stroke.frame.height godSvg.viewBox.height in
           let translate=
             if dx <> 0. || dy <> 0.
             then sprintf "translate(%s %s)" (string_of_float dx) (string_of_float dy)
@@ -1084,11 +1105,12 @@ let outline_svg_of_god ~stroke_glyph god=
             paths
             indent_str1
         | SubGod subgod->
+          let subgod_ctx= sprintf "outline_svg_of_god: subgod %s" (string_of_code_point subgod.god.code_point) in
           let size= frame_size (god_frame subgod.god) in
           let dx= subgod.frame.x
           and dy= subgod.frame.y
-          and rx= subgod.frame.width /. size.width
-          and ry= subgod.frame.height /. size.height in
+          and rx= scale_ratio ~ctx:(subgod_ctx ^ " rx") subgod.frame.width size.width
+          and ry= scale_ratio ~ctx:(subgod_ctx ^ " ry") subgod.frame.height size.height in
           let translate=
             sprintf "translate(%s %s)" (string_of_float dx) (string_of_float dy)
           in
@@ -1160,10 +1182,11 @@ let animate_svg_of_god ~stroke_animate god=
         match element with
         | Stroke stroke->
           let godAnimate:Animate.t= StrokeMap.find stroke.stroke_type stroke_animate in
+          let stroke_ctx= sprintf "animate_svg_of_god: stroke %s" (string_of_stroke_type stroke.stroke_type) in
           let dx= stroke.frame.x -. godAnimate.svg.viewBox.min_x
           and dy= stroke.frame.y -. godAnimate.svg.viewBox.min_y
-          and rx= stroke.frame.width /. godAnimate.svg.viewBox.width
-          and ry= stroke.frame.height /. godAnimate.svg.viewBox.height in
+          and rx= scale_ratio ~ctx:(stroke_ctx ^ " rx") stroke.frame.width godAnimate.svg.viewBox.width
+          and ry= scale_ratio ~ctx:(stroke_ctx ^ " ry") stroke.frame.height godAnimate.svg.viewBox.height in
           let translate=
             if dx <> 0. || dy <> 0.
             then sprintf "translate(%s %s)" (string_of_float dx) (string_of_float dy)
@@ -1187,11 +1210,12 @@ let animate_svg_of_god ~stroke_animate god=
             godAnimate_str
             indent_str1))
         | SubGod subgod->
+          let subgod_ctx= sprintf "animate_svg_of_god: subgod %s" (string_of_code_point subgod.god.code_point) in
           let size= frame_size (god_frame subgod.god) in
           let dx= subgod.frame.x
           and dy= subgod.frame.y
-          and rx= subgod.frame.width /. size.width
-          and ry= subgod.frame.height /. size.height in
+          and rx= scale_ratio ~ctx:(subgod_ctx ^ " rx") subgod.frame.width size.width
+          and ry= scale_ratio ~ctx:(subgod_ctx ^ " ry") subgod.frame.height size.height in
           let translate=
             sprintf "translate(%s %s)" (string_of_float dx) (string_of_float dy)
           in
@@ -1266,10 +1290,11 @@ let outline_glif_of_god ~stroke_glyph god=
       match element with
       | Stroke stroke->
         let godGlif:Glif.t= StrokeMap.find stroke.stroke_type stroke_glyph in
+        let stroke_ctx= sprintf "outline_glif_of_god: stroke %s" (string_of_stroke_type stroke.stroke_type) in
         let dx= stroke.frame.x
         and dy= stroke.frame.y
-        and rx= stroke.frame.width /. godGlif.advance.width
-        and ry= stroke.frame.height /. godGlif.advance.height in
+        and rx= scale_ratio ~ctx:(stroke_ctx ^ " rx") stroke.frame.width godGlif.advance.width
+        and ry= scale_ratio ~ctx:(stroke_ctx ^ " ry") stroke.frame.height godGlif.advance.height in
           Glif.Component
           Glif.{
             base= Some ("stroke/" ^ string_of_stroke_type stroke.stroke_type);
@@ -1282,11 +1307,12 @@ let outline_glif_of_god ~stroke_glyph god=
             identifier= None;
           }
       | SubGod subgod->
+        let subgod_ctx= sprintf "outline_glif_of_god: subgod %s" (string_of_code_point subgod.god.code_point) in
         let size= frame_size (god_frame subgod.god) in
         let dx= subgod.frame.x
         and dy= subgod.frame.y
-        and rx= subgod.frame.width /. size.width
-        and ry= subgod.frame.height /. size.height in
+        and rx= scale_ratio ~ctx:(subgod_ctx ^ " rx") subgod.frame.width size.width
+        and ry= scale_ratio ~ctx:(subgod_ctx ^ " ry") subgod.frame.height size.height in
           Glif.Component
           Glif.{
             base= Some (string_of_code_point subgod.god.code_point);
