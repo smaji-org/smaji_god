@@ -184,8 +184,9 @@ and subgod = {
 (** The type of element in god. A god can consists of strokes and/or sub gods. *)
 and element = Stroke of stroke | SubGod of subgod
 
-val god_bestfit : god -> frame
+val god_bestfit : god -> frame option
 (** Calculate the bestfit frame of the god. i.e. the frame is minimum to contain all content of the god.
+  [None] is returned when the god contains no element.
   This function is not used within this library. It's provided for potential user analysis of god data. *)
 
 val god_frame : god -> frame

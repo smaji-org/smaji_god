@@ -434,11 +434,15 @@ let unsafe_extract_next str ofs =
     | '\xc0' .. '\xdf' ->
       if ofs + 2 > String.length str then
         fail str ofs "unterminated UTF-8 sequence"
+      else if Char.code ch < 0xc2 then
+        fail str ofs "overlong UTF-8 sequence"
       else
         (Uchar.of_int (((Char.code ch land 0x1f) lsl 6) lor (byte str (ofs + 1) land 0x3f)), ofs + 2)
     | '\xe0' .. '\xef' ->
       if ofs + 3 > String.length str then
         fail str ofs "unterminated UTF-8 sequence"
+      else if ch == '\xe0' && byte str (ofs + 1) < 0xa0 then
+        fail str ofs "overlong UTF-8 sequence"
       else
         (Uchar.of_int (
           ((Char.code ch land 0x0f) lsl 12) lor
@@ -448,6 +452,8 @@ let unsafe_extract_next str ofs =
     | '\xf0' .. '\xf7' ->
       if ofs + 4 > String.length str then
         fail str ofs "unterminated UTF-8 sequence"
+      else if ch == '\xf0' && byte str (ofs + 1) < 0x90 then
+        fail str ofs "overlong UTF-8 sequence"
       else
         (Uchar.of_int (
           ((Char.code ch land 0x07) lsl 18) lor
@@ -668,19 +674,19 @@ and element=
   | Stroke of stroke
   | SubGod of subgod
 
-let god_bestfit god: frame=
-  let (nx, ny, px, py)=
-    match god.elements with
-    | []-> (infinity,infinity,0.,0.)
-    | head::elements->
-      let init =
-        let frame=
-          match head with
-          | Stroke stroke-> stroke.frame
-          | SubGod subgod-> subgod.frame
-        in
-        (frame.x, frame.y, frame.width, frame.height)
+let god_bestfit god: frame option=
+  match god.elements with
+  | []-> None
+  | head::elements->
+    let init =
+      let frame=
+        match head with
+        | Stroke stroke-> stroke.frame
+        | SubGod subgod-> subgod.frame
       in
+      (frame.x, frame.y, frame.x +. frame.width, frame.y +. frame.height)
+    in
+    let (nx, ny, px, py)=
       ListLabels.fold_left elements
         ~init
         ~f:(fun (nx, ny, px, py) element->
@@ -695,19 +701,19 @@ let god_bestfit god: frame=
             max px (frame.x+.frame.width),
             max py (frame.y+.frame.height)
           ))
-  in
-  let x= nx
-  and y= ny
-  and width= px -. nx
-  and height= py -. ny in
-  let width, height=
-    match god.transform with
-    | NoTransform
-    | MirrorHorizontal
-    | MirrorVertical
-    | Rotate180-> width, height
-  in
-  { x; y; width; height }
+    in
+    let x= nx
+    and y= ny
+    and width= px -. nx
+    and height= py -. ny in
+    let width, height=
+      match god.transform with
+      | NoTransform
+      | MirrorHorizontal
+      | MirrorVertical
+      | Rotate180-> width, height
+    in
+    Some { x; y; width; height }
 
 let god_frame god: frame=
   let (nx, ny, px, py)=
@@ -757,7 +763,7 @@ let rec string_of_god ?(indent=0) god=
   let elements= List.map (string_of_element ~indent:(indent+2)) god.elements |> String.concat "\n" in
   sprintf "%s{ version: %d.%d; unicode: %s; elements:\n%s\n%s}"
     indent_str
-    god.version_minor god.version_minor
+    god.version_major god.version_minor
     (string_of_code_point god.code_point)
     elements
     indent_str
@@ -1310,9 +1316,9 @@ let outline_glif_of_god ~stroke_glyph god=
       let xScale, yScale, xOffset, yOffset=
         match god.transform with
         | NoTransform-> (1., 1., 0., 0.)
-        | MirrorHorizontal-> (-1., 1., -. size.width, 0.)
-        | MirrorVertical-> (1., -1., 0., -. size.height)
-        | Rotate180-> (-1., -1., -. size.width, -. size.height)
+        | MirrorHorizontal-> (-1., 1., size.width, 0.)
+        | MirrorVertical-> (1., -1., 0., size.height)
+        | Rotate180-> (-1., -1., size.width, size.height)
       in
       Glif.Component Glif.{
         base= Some (string_of_code_point code_point ^ "_content");
