@@ -243,29 +243,36 @@ module Raw = struct
     | _-> failwith "get_rect"
 
   let float_of_timeCount str=
+    let str= String.trim str in
     let len= String.length str in
-    match str.[len-1] with
-    | 's'->
-      if str.[len-2] == 'm' then (* ms *)
-        (str
-          |> StringLabels.sub ~pos:0 ~len:(len-2)
-          |> String.trim |> float_of_string)
+    if len = 0 then
+      failwith "float_of_timeCount: empty time count"
+    else
+      let number part=
+        try float_of_string (String.trim part) with
+        | Failure _->
+          failwith (sprintf "float_of_timeCount: invalid number in %S" str)
+      in
+      match String.get str (len - 1) with
+      | 's'->
+        if len >= 3 && String.get str (len - 2) = 'm' then (* ms *)
+          (number (String.sub str 0 (len - 2)))
           /. 1000.
-      else (* s *)
-        str
-          |> StringLabels.sub ~pos:0 ~len:(len-1)
-          |> String.trim |> float_of_string
-    | 'n'-> (* min *)
-        (str
-          |> StringLabels.sub ~pos:0 ~len:(len-3)
-          |> String.trim |> float_of_string)
+        else (* s *)
+          number (String.sub str 0 (len - 1))
+      | 'n'-> (* min *)
+        if len >= 4 && String.sub str (len - 3) 3 = "min" then
+          (number (String.sub str 0 (len - 3)))
           *. 60.
-    | 'h'->  (* h *)
-        (str
-          |> StringLabels.sub ~pos:0 ~len:(len-1)
-          |> String.trim |> float_of_string)
+        else
+          failwith (sprintf "float_of_timeCount: unknown time unit in %S" str)
+      | 'h'->  (* h *)
+        if len >= 2 then
+          (number (String.sub str 0 (len - 1)))
           *. 60. *. 60.
-    | _-> str |> String.trim |> float_of_string
+        else
+          failwith (sprintf "float_of_timeCount: unknown time unit in %S" str)
+      | _-> number str
 
   let get_animate attrs=
     match ListLabels.fold_left
